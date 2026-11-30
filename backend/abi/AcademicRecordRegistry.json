@@ -1,0 +1,28 @@
+[
+  {
+    "type": "function",
+    "name": "createRecord",
+    "stateMutability": "nonpayable",
+    "inputs": [
+      { "name": "studentId", "type": "string" },
+      { "name": "recordType", "type": "string" },
+      { "name": "ipfsCID", "type": "string" },
+      { "name": "documentHash", "type": "bytes32" }
+    ],
+    "outputs": [{ "name": "recordId", "type": "uint256" }]
+  },
+  {
+    "type": "function",
+    "name": "approveRecord",
+    "stateMutability": "nonpayable",
+    "inputs": [{ "name": "recordId", "type": "uint256" }],
+    "outputs": []
+  },
+  {
+    "type": "function",
+    "name": "finalizeRecord",
+    "stateMutability": "nonpayable",
+    "inputs": [{ "name": "recordId", "type": "uint256" }],
+    "outputs": []
+  }
+]

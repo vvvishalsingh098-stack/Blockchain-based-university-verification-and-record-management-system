@@ -1,0 +1,62 @@
+[
+  {
+    "type": "function",
+    "name": "createRecord",
+    "stateMutability": "nonpayable",
+    "inputs": [
+      { "name": "studentId", "type": "string" },
+      { "name": "recordType", "type": "string" },
+      { "name": "ipfsCID", "type": "string" },
+      { "name": "documentHash", "type": "bytes32" }
+    ],
+    "outputs": [{ "name": "recordId", "type": "uint256" }]
+  },
+  {
+    "type": "function",
+    "name": "approveRecord",
+    "stateMutability": "nonpayable",
+    "inputs": [{ "name": "recordId", "type": "uint256" }],
+    "outputs": []
+  },
+  {
+    "type": "function",
+    "name": "finalizeRecord",
+    "stateMutability": "nonpayable",
+    "inputs": [{ "name": "recordId", "type": "uint256" }],
+    "outputs": []
+  },
+  {
+    "type": "function",
+    "name": "getRecord",
+    "stateMutability": "view",
+    "inputs": [{ "name": "recordId", "type": "uint256" }],
+    "outputs": [
+      {
+        "name": "record",
+        "type": "tuple",
+        "components": [
+          { "name": "studentId", "type": "string" },
+          { "name": "recordType", "type": "string" },
+          { "name": "ipfsCID", "type": "string" },
+          { "name": "documentHash", "type": "bytes32" },
+          { "name": "createdAt", "type": "uint256" },
+          { "name": "status", "type": "uint8" }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "event",
+    "name": "RecordCreated",
+    "anonymous": false,
+    "inputs": [
+      { "name": "recordId", "type": "uint256", "indexed": true },
+      { "name": "studentId", "type": "string", "indexed": false },
+      { "name": "recordType", "type": "string", "indexed": false },
+      { "name": "ipfsCID", "type": "string", "indexed": false },
+      { "name": "documentHash", "type": "bytes32", "indexed": true },
+      { "name": "createdBy", "type": "address", "indexed": true },
+      { "name": "timestamp", "type": "uint256", "indexed": false }
+    ]
+  }
+]
