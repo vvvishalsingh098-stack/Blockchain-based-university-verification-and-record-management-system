@@ -1,14 +1,13 @@
 import { Navigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import LoadingSpinner from "./LoadingSpinner";
 
 export default function ProtectedRoute({ allowedRoles, children }) {
   const { user, loading } = useAuth();
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-[60vh]">
-        <div className="animate-spin rounded-full h-10 w-10 border-t-2 border-b-2 border-teal-400" />
-      </div>
+      <LoadingSpinner label="Checking your session..." className="min-h-[60vh]" />
     );
   }
 

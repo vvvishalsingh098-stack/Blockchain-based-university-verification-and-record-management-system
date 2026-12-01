@@ -28,6 +28,7 @@ contract CredentialRegistry {
 
     mapping(string => Credential) private _credentials;
     mapping(bytes32 => bool) private _usedDocumentHashes;
+    mapping(bytes32 => string) private _credentialIdByDocumentHash;
     mapping(string => string) public revocationReasons;
 
     event CredentialIssued(
@@ -122,6 +123,7 @@ contract CredentialRegistry {
         });
 
         _usedDocumentHashes[documentHash] = true;
+        _credentialIdByDocumentHash[documentHash] = credentialId;
 
         emit CredentialIssued(
             credentialId,
@@ -187,6 +189,19 @@ contract CredentialRegistry {
         bool expired = (cred.expiryDate != 0 && block.timestamp > cred.expiryDate);
         hashMatches = (cred.documentHash == uploadedHash);
         isCurrentlyValid = cred.isValid && !expired;
+    }
+
+    /**
+     * @notice Finds the credential associated with an original document hash.
+     * @dev Duplicate-hash rejection makes each non-zero hash map to at most one credential.
+     */
+    function verifyDocumentHash(bytes32 documentHash)
+        external
+        view
+        returns (bool hashExists, string memory credentialId)
+    {
+        credentialId = _credentialIdByDocumentHash[documentHash];
+        hashExists = bytes(credentialId).length != 0;
     }
 
     /**

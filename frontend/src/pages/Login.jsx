@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { ShieldCheck, Wallet } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { useWallet } from "../context/WalletContext";
+import { useToast } from "../components/Toast";
 
 export default function Login() {
   const [mode, setMode] = useState("login");
@@ -19,6 +20,7 @@ export default function Login() {
 
   const { login, register } = useAuth();
   const { account, connectWallet } = useWallet();
+  const showToast = useToast();
   const navigate = useNavigate();
 
   const redirectByRole = (role) => {
@@ -29,13 +31,18 @@ export default function Login() {
   };
 
   const handleUseConnectedWallet = async () => {
-    if (account) {
-      setForm((prev) => ({ ...prev, walletAddress: account }));
-      return;
-    }
-    const connected = await connectWallet();
-    if (connected?.address) {
-      setForm((prev) => ({ ...prev, walletAddress: connected.address }));
+    try {
+      if (account) {
+        setForm((prev) => ({ ...prev, walletAddress: account }));
+        return;
+      }
+      const connected = await connectWallet();
+      if (connected?.address) {
+        setForm((prev) => ({ ...prev, walletAddress: connected.address }));
+      }
+    } catch (err) {
+      setError(err.message || "Unable to connect a wallet.");
+      showToast(err.message || "Unable to connect a wallet.", "error");
     }
   };
 
@@ -46,6 +53,7 @@ export default function Login() {
     try {
       if (mode === "login") {
         const user = await login(form.email, form.password);
+        showToast("Welcome back. You’re signed in.");
         redirectByRole(user.role);
       } else {
         const user = await register({
@@ -53,20 +61,23 @@ export default function Login() {
           role: "student",
           walletAddress: form.walletAddress || account || "",
         });
+        showToast("Your account is ready.");
         redirectByRole(user.role);
       }
     } catch (err) {
-      setError(err.message || "Authentication failed");
+      const message = err.message || "Authentication failed";
+      setError(message);
+      showToast(message, "error");
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <div className="max-w-md mx-auto px-4 py-12">
-      <div className="card-surface p-7 space-y-6">
+    <div className="max-w-md mx-auto px-4 py-12 sm:py-16">
+      <div className="card-surface p-7 sm:p-9 space-y-6 shadow-md">
         <div className="text-center space-y-2">
-          <div className="w-12 h-12 rounded-xl bg-teal-500/15 border border-teal-500/30 flex items-center justify-center mx-auto">
+          <div className="w-12 h-12 rounded-xl bg-teal-50 ring-1 ring-teal-100 flex items-center justify-center mx-auto">
             <ShieldCheck className="w-6 h-6 text-teal-400" />
           </div>
           <h1 className="text-2xl font-bold text-white">
@@ -77,17 +88,17 @@ export default function Login() {
           </p>
         </div>
 
-        <div className="grid grid-cols-2 gap-2 bg-navy-900 p-1 rounded-lg border border-navy-700">
+        <div className="grid grid-cols-2 gap-2 bg-slate-100 p-1 rounded-lg border border-slate-200">
           <button
             type="button"
             onClick={() => {
               setMode("login");
               setError("");
             }}
-            className={`py-2 rounded-md text-sm font-semibold transition-colors ${
+            className={`py-2.5 rounded-lg text-sm font-semibold transition-colors ${
               mode === "login"
-                ? "bg-teal-500 text-navy-950"
-                : "text-slate-300 hover:text-white"
+                ? "bg-white text-navy-950 shadow-sm"
+                : "text-slate-500 hover:text-navy-950"
             }`}
           >
             Login
@@ -100,8 +111,8 @@ export default function Login() {
             }}
             className={`py-2 rounded-md text-sm font-semibold transition-colors ${
               mode === "register"
-                ? "bg-teal-500 text-navy-950"
-                : "text-slate-300 hover:text-white"
+                ? "bg-white text-navy-950 shadow-sm"
+                : "text-slate-500 hover:text-navy-950"
             }`}
           >
             Register
@@ -109,7 +120,7 @@ export default function Login() {
         </div>
 
         {error && (
-          <div className="p-3 rounded-lg bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs">
+          <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800">
             {error}
           </div>
         )}

@@ -10,28 +10,28 @@ export default function TransactionStatus({ status, message, txHash }) {
 
   const styles = {
     signing: {
-      container: "bg-teal-500/10 border-teal-500/40 text-teal-200",
+      container: "bg-teal-50 border-teal-200 text-teal-900",
       icon: <Loader2 className="w-5 h-5 text-teal-400 animate-spin shrink-0" />,
       title: "Waiting for MetaMask Signature",
     },
     confirming: {
-      container: "bg-sky-500/10 border-sky-500/40 text-sky-200",
-      icon: <Loader2 className="w-5 h-5 text-sky-400 animate-spin shrink-0" />,
+      container: "bg-blue-50 border-blue-200 text-blue-900",
+      icon: <Loader2 className="w-5 h-5 text-blue-600 animate-spin shrink-0" />,
       title: "Transaction Pending Confirmation",
     },
     confirmed: {
-      container: "bg-emerald-500/10 border-emerald-500/40 text-emerald-200",
-      icon: <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />,
+      container: "bg-emerald-50 border-emerald-200 text-emerald-900",
+      icon: <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />,
       title: "Transaction Confirmed On-Chain",
     },
     rejected: {
-      container: "bg-amber-500/10 border-amber-500/40 text-amber-200",
-      icon: <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" />,
+      container: "bg-amber-50 border-amber-200 text-amber-900",
+      icon: <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />,
       title: "Transaction Rejected in Wallet",
     },
     error: {
-      container: "bg-rose-500/10 border-rose-500/40 text-rose-200",
-      icon: <XCircle className="w-5 h-5 text-rose-400 shrink-0" />,
+      container: "bg-rose-50 border-rose-200 text-rose-900",
+      icon: <XCircle className="w-5 h-5 text-rose-600 shrink-0" />,
       title: "Transaction Failed",
     },
   };

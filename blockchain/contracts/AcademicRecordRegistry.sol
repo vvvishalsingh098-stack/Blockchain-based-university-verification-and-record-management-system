@@ -110,13 +110,7 @@ contract AcademicRecordRegistry {
     /**
      * @notice Approves a Created academic record (Department only).
      */
-    function approveRecord(uint256 recordId) external {
-        bool isDepartment = universityRegistry.hasRole(DEPARTMENT_ROLE, msg.sender);
-        bool isUniversityAdmin = universityRegistry.hasRole(UNIVERSITY_ADMIN_ROLE, msg.sender);
-        if (!isDepartment && !isUniversityAdmin) {
-            revert UnauthorizedRole(DEPARTMENT_ROLE, msg.sender);
-        }
-
+    function approveRecord(uint256 recordId) external onlyRegistryRole(DEPARTMENT_ROLE) {
         AcademicRecord storage record = _records[recordId];
         if (record.createdAt == 0) revert RecordNotFound(recordId);
         if (record.status != RecordStatus.Created) {

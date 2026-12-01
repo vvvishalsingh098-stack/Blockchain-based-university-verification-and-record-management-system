@@ -55,11 +55,16 @@ router.post(
     body("credentialId").trim().notEmpty().withMessage("credentialId is required"),
     body("studentId").trim().notEmpty().withMessage("studentId is required"),
     body("credentialType").trim().notEmpty().withMessage("credentialType is required"),
-    body("ipfsCID").trim().notEmpty().withMessage("ipfsCID is required"),
+    body("ipfsCID").optional().isString().trim(),
+    body("fileUrl").optional().isURL({ require_protocol: true }).withMessage("fileUrl must be an absolute URL"),
     body("documentHash")
       .trim()
       .matches(/^(0x)?[a-fA-F0-9]{64}$/)
       .withMessage("documentHash must be a valid SHA-256 hex digest"),
+    body("stampedDocumentHash")
+      .optional({ values: "falsy" })
+      .matches(/^(0x)?[a-fA-F0-9]{64}$/)
+      .withMessage("stampedDocumentHash must be a valid SHA-256 hex digest"),
     body("issuerWallet").trim().notEmpty().withMessage("issuerWallet is required"),
     body("transactionHash").optional().isString().trim(),
     body("blockNumber").optional().isInt({ min: 0 }),
@@ -73,7 +78,9 @@ router.post(
         studentId,
         credentialType,
         ipfsCID,
+        fileUrl = "",
         documentHash,
+        stampedDocumentHash = "",
         issuerWallet,
         transactionHash = "",
         blockNumber = null,
@@ -81,13 +88,25 @@ router.post(
       } = req.body;
 
       const normalizedHash = normalizeHexHash(documentHash);
+      const normalizedStampedHash = stampedDocumentHash
+        ? normalizeHexHash(stampedDocumentHash)
+        : "";
+      if (!ipfsCID && !fileUrl) {
+        return res.status(400).json({ message: "An IPFS CID or file URL is required" });
+      }
 
       const existingId = await Credential.findOne({ credentialId });
       if (existingId) {
         return res.status(409).json({ message: "Credential ID already exists" });
       }
 
-      const existingHash = await Credential.findOne({ documentHash: normalizedHash });
+      const hashesToCheck = [normalizedHash, normalizedStampedHash].filter(Boolean);
+      const existingHash = await Credential.findOne({
+        $or: [
+          { documentHash: { $in: hashesToCheck } },
+          { stampedDocumentHash: { $in: hashesToCheck } },
+        ],
+      });
       if (existingHash) {
         return res
           .status(409)
@@ -95,7 +114,7 @@ router.post(
       }
 
       const clientUrl = (process.env.CLIENT_URL || "http://localhost:5173").replace(/\/$/, "");
-      const verifyTargetUrl = `${clientUrl}/verify?id=${encodeURIComponent(credentialId)}`;
+      const verifyTargetUrl = `${clientUrl}/verify/${encodeURIComponent(credentialId)}`;
       const qrCodeUrl = await QRCode.toDataURL(verifyTargetUrl, {
         width: 260,
         margin: 2,
@@ -105,8 +124,10 @@ router.post(
         credentialId,
         studentId,
         credentialType,
-        ipfsCID,
+        ipfsCID: ipfsCID || "",
+        fileUrl,
         documentHash: normalizedHash,
+        stampedDocumentHash: normalizedStampedHash,
         issuerWallet: issuerWallet.toLowerCase(),
         issueDate: new Date(),
         expiryDate: expiryDate ? new Date(expiryDate) : null,
@@ -181,7 +202,9 @@ router.get("/verify/:id", async (req, res, next) => {
             studentId: credential.studentId,
             credentialType: credential.credentialType,
             ipfsCID: credential.ipfsCID,
+            fileUrl: credential.fileUrl,
             documentHash: credential.documentHash,
+            stampedDocumentHash: credential.stampedDocumentHash,
             issuerWallet: credential.issuerWallet,
             issueDate: credential.issueDate,
             expiryDate: credential.expiryDate,
@@ -192,13 +215,121 @@ router.get("/verify/:id", async (req, res, next) => {
             blockNumber: credential.blockNumber,
             qrCodeUrl: credential.qrCodeUrl,
           }
-        : null,
+        : onChain.found
+          ? {
+              credentialId,
+              studentId: onChain.studentId,
+              credentialType: onChain.credentialType,
+              ipfsCID: onChain.ipfsCID,
+              fileUrl: "",
+              documentHash: onChain.documentHash,
+              issuerWallet: onChain.issuer,
+              issueDate: new Date(onChain.issueDate * 1000),
+              expiryDate: onChain.expiryDate
+                ? new Date(onChain.expiryDate * 1000)
+                : null,
+              isValid: onChain.isValid,
+              transactionHash: onChain.transactionHash || "",
+            }
+          : null,
       onChain,
     });
   } catch (err) {
     next(err);
   }
 });
+
+// POST /api/credentials/verify-hash - Public verification for original/stamped copies.
+router.post(
+  "/verify-hash",
+  [
+    body("documentHash")
+      .matches(/^(0x)?[a-fA-F0-9]{64}$/)
+      .withMessage("documentHash must be a SHA-256 hex digest"),
+    body("credentialId").optional().isString().trim(),
+  ],
+  validateRequest,
+  async (req, res, next) => {
+    try {
+      const computedHash = normalizeHexHash(req.body.documentHash);
+      const credential = req.body.credentialId
+        ? await Credential.findOne({ credentialId: req.body.credentialId })
+        : await Credential.findOne({
+            $or: [
+              { documentHash: computedHash },
+              { stampedDocumentHash: computedHash },
+            ],
+          });
+
+      if (!credential) {
+        return res.json({
+          valid: false,
+          tampered: false,
+          status: "NOT_FOUND",
+          computedHash,
+          credential: null,
+        });
+      }
+
+      const matchesOriginal =
+        credential.documentHash.toLowerCase() === computedHash;
+      const matchesStamped =
+        Boolean(credential.stampedDocumentHash) &&
+        credential.stampedDocumentHash.toLowerCase() === computedHash;
+      const onChain = await verifyHashOnChain(
+        credential.credentialId,
+        credential.documentHash
+      );
+      if (!onChain.available) {
+        return res.status(503).json({
+          message: "On-chain verification is temporarily unavailable.",
+          reason: onChain.reason,
+        });
+      }
+
+      const tampered = !matchesOriginal && !matchesStamped;
+      const revoked = !credential.isValid || onChain.isRevoked;
+      const expired = isExpiredDate(credential.expiryDate) || onChain.isExpired;
+      const valid = !tampered && !revoked && !expired && onChain.hashMatches;
+      let status = "VALID";
+      if (tampered || !onChain.hashMatches) status = "TAMPERED";
+      else if (revoked) status = "REVOKED";
+      else if (expired) status = "EXPIRED";
+
+      await AuditLog.create({
+        action: "FILE_HASH_VERIFIED",
+        actorRole: "public_verifier",
+        targetId: credential.credentialId,
+        details: `Uploaded document hash verification result: ${status}`,
+        transactionHash: credential.transactionHash,
+      });
+
+      return res.json({
+        valid,
+        tampered: status === "TAMPERED",
+        status,
+        computedHash,
+        matchedCopy: matchesOriginal ? "original" : matchesStamped ? "stamped" : null,
+        onChain,
+        credential: {
+          credentialId: credential.credentialId,
+          studentId: credential.studentId,
+          credentialType: credential.credentialType,
+          ipfsCID: credential.ipfsCID,
+          fileUrl: credential.fileUrl,
+          issuerWallet: credential.issuerWallet,
+          issueDate: credential.issueDate,
+          expiryDate: credential.expiryDate,
+          isValid: credential.isValid,
+          revokedReason: credential.revokedReason,
+          transactionHash: credential.transactionHash,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 // POST /api/credentials/verify-file - Public PDF/file SHA-256 verification (no auth)
 router.post(
@@ -254,18 +385,20 @@ router.post(
         });
       }
 
-      const hashMatches = credential.documentHash.toLowerCase() === computedHash.toLowerCase();
+      const matchesOriginal = credential.documentHash.toLowerCase() === computedHash.toLowerCase();
+      const matchesStamped = credential.stampedDocumentHash?.toLowerCase() === computedHash.toLowerCase();
       const onChainHashCheck = await verifyHashOnChain(
         credential.credentialId,
-        computedHash
+        credential.documentHash
       );
 
       const effectiveMatch =
-        onChainHashCheck.available ? hashMatches && onChainHashCheck.hashMatches : hashMatches;
+        (matchesOriginal || matchesStamped) &&
+        (!onChainHashCheck.available || onChainHashCheck.hashMatches);
       const expired = isExpiredDate(credential.expiryDate);
       const revoked = !credential.isValid;
 
-      const tampered = !effectiveMatch;
+      const tampered = !(matchesOriginal || matchesStamped) || (onChainHashCheck.available && !onChainHashCheck.hashMatches);
       const valid = effectiveMatch && !expired && !revoked;
 
       let status = "VALID";
@@ -294,6 +427,7 @@ router.post(
           studentId: credential.studentId,
           credentialType: credential.credentialType,
           ipfsCID: credential.ipfsCID,
+          fileUrl: credential.fileUrl,
           documentHash: credential.documentHash,
           issuerWallet: credential.issuerWallet,
           issueDate: credential.issueDate,

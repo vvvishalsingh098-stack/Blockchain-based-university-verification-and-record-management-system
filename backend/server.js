@@ -13,6 +13,7 @@ const blockchainRoutes = require("./routes/blockchainRoutes");
 const auditRoutes = require("./routes/audit");
 const studentRoutes = require("./routes/students");
 const ipfsRoutes = require("./routes/ipfs");
+const fileRoutes = require("./routes/files");
 
 const app = express();
 
@@ -49,6 +50,16 @@ app.use("/api/", apiLimiter);
 // Body parsers (15mb limit to allow base64 PDF uploads for /verify-file)
 app.use(express.json({ limit: "15mb" }));
 app.use(express.urlencoded({ extended: true, limit: "15mb" }));
+app.use("/uploads", express.static(require("path").join(__dirname, "uploads"), {
+  dotfiles: "deny",
+  fallthrough: false,
+  index: false,
+  maxAge: "1d",
+  setHeaders(res) {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Content-Disposition", "attachment");
+  },
+}));
 
 // Health check
 app.get("/", (req, res) => {
@@ -64,6 +75,7 @@ app.use("/api/records", recordRoutes);
 app.use("/api/credentials", credentialRoutes);
 app.use("/api/blockchain", blockchainRoutes);
 app.use("/api/ipfs", ipfsRoutes);
+app.use("/api/files", fileRoutes);
 app.use("/api/audit-logs", auditRoutes);
 app.use("/api/students", studentRoutes);
 

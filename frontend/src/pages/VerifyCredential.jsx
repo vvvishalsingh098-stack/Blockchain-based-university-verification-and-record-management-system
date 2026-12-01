@@ -8,17 +8,35 @@ import {
   AlertTriangle,
   ExternalLink,
   ShieldAlert,
+  Loader2,
+  ShieldCheck,
 } from "lucide-react";
+import { ethers } from "ethers";
 import { apiRequest, getEtherscanTxUrl } from "../utils/api";
-import { fileToBase64 } from "../utils/crypto";
+import { computeFileSha256 } from "../utils/hash";
 import { getCredentialRegistryContract } from "../utils/contract";
 import { useWallet } from "../context/WalletContext";
+import { useToast } from "../components/Toast";
+
+async function getBackendVerification(credentialId) {
+  try {
+    return await apiRequest(
+      `/credentials/verify/${encodeURIComponent(credentialId)}`
+    );
+  } catch (error) {
+    if (error.status === 404 && error.data?.status === "NOT_FOUND") {
+      return error.data;
+    }
+    throw error;
+  }
+}
 
 export default function VerifyCredential() {
   const [searchParams] = useSearchParams();
   const { id: routeId } = useParams();
   const initialId = routeId || searchParams.get("id") || "";
   const { provider } = useWallet();
+  const showToast = useToast();
 
   const [credentialId, setCredentialId] = useState(initialId);
   const [file, setFile] = useState(null);
@@ -35,21 +53,31 @@ export default function VerifyCredential() {
     setResult(null);
     try {
       const credentialIdToCheck = idToCheck.trim();
-      if (!provider) {
-        const data = await apiRequest(
-          `/credentials/verify/${encodeURIComponent(credentialIdToCheck)}`
-        );
-        setResult(data);
-        return;
-      }
-
       try {
-        const contract = getCredentialRegistryContract(provider);
+        const readProvider =
+          provider ||
+          new ethers.JsonRpcProvider(
+            import.meta.env.VITE_RPC_URL || "http://127.0.0.1:8545"
+          );
+        const contract = getCredentialRegistryContract(readProvider);
         const record = await contract.verifyCredential(credentialIdToCheck);
         const expiryTimestamp = Number(record.expiryDate);
         const issueDate = new Date(Number(record.issueDate) * 1000);
         const expiryDate = expiryTimestamp ? new Date(expiryTimestamp * 1000) : null;
         const valid = record.isValid && !record.isExpired;
+        let transactionHash = "";
+        try {
+          const issueEvents = await contract.queryFilter(
+            contract.filters.CredentialIssued(credentialIdToCheck),
+            0,
+            "latest"
+          );
+          transactionHash = issueEvents[issueEvents.length - 1]?.transactionHash || "";
+        } catch (eventError) {
+          setMetadataWarning(
+            `On-chain verification succeeded, but the issuance transaction could not be loaded: ${eventError.message}`
+          );
+        }
         const directResult = {
           valid,
           status: valid ? "VALID" : record.isExpired ? "EXPIRED" : "REVOKED",
@@ -57,12 +85,14 @@ export default function VerifyCredential() {
             credentialId: credentialIdToCheck,
             studentId: record.studentId,
             credentialType: record.credentialType,
-            ipfsCID: record.ipfsCID,
             documentHash: record.documentHash,
             issuerWallet: record.issuer,
+            fileUrl: /^https?:\/\//i.test(record.ipfsCID) ? record.ipfsCID : "",
+            ipfsCID: /^https?:\/\//i.test(record.ipfsCID) ? "" : record.ipfsCID,
             issueDate,
             expiryDate,
             isValid: record.isValid,
+            transactionHash,
           },
           onChain: { available: true, found: true },
         };
@@ -86,13 +116,12 @@ export default function VerifyCredential() {
           }
         }
       } catch {
-        const data = await apiRequest(
-          `/credentials/verify/${encodeURIComponent(credentialIdToCheck)}`
-        );
+        const data = await getBackendVerification(credentialIdToCheck);
         setResult(data);
       }
     } catch (err) {
       setError(err.message);
+      showToast(err.message || "Credential verification failed.", "error");
     } finally {
       setLoading(false);
     }
@@ -112,24 +141,39 @@ export default function VerifyCredential() {
   const handleFileVerify = async (e) => {
     e.preventDefault();
     if (!file) {
-      setError("Select a PDF file to verify.");
+      const message = "Select a document to verify.";
+      setError(message);
+      showToast(message, "error");
+      return;
+    }
+    if (file.size === 0) {
+      const message = "The selected file is empty.";
+      setError(message);
+      showToast(message, "error");
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      const message = "Files must be 10 MB or smaller.";
+      setError(message);
+      showToast(message, "error");
       return;
     }
     setLoading(true);
     setError("");
     setResult(null);
     try {
-      const fileBase64 = await fileToBase64(file);
-      const data = await apiRequest("/credentials/verify-file", {
+      const documentHash = await computeFileSha256(file);
+      const data = await apiRequest("/credentials/verify-hash", {
         method: "POST",
         body: JSON.stringify({
-          fileBase64,
+          documentHash,
           credentialId: credentialId.trim() || undefined,
         }),
       });
       setResult(data);
     } catch (err) {
       setError(err.message);
+      showToast(err.message || "File verification failed.", "error");
     } finally {
       setLoading(false);
     }
@@ -140,15 +184,14 @@ export default function VerifyCredential() {
 
     if (result.status === "VALID") {
       return (
-        <div className="p-5 rounded-xl bg-emerald-500/15 border border-emerald-500/40 flex items-center gap-4">
-          <CheckCircle2 className="w-8 h-8 text-emerald-400 shrink-0" />
+        <div className="status-banner status-valid">
+          <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-white text-green-700 shadow-sm ring-1 ring-green-100">
+            <CheckCircle2 className="w-8 h-8" />
+          </span>
           <div>
-            <h3 className="text-lg font-bold text-emerald-300">
-              VALID CREDENTIAL VERIFIED
-            </h3>
-            <p className="text-xs text-emerald-200/80">
-              Cryptographic signature and registry status confirmed authentic.
-            </p>
+            <p className="text-xs font-bold uppercase tracking-[0.16em] text-green-700">Verification result</p>
+            <h3 className="mt-1 text-2xl font-extrabold tracking-tight">Valid credential</h3>
+            <p className="mt-1 text-sm text-green-800">The credential is authentic and its registry status is confirmed.</p>
           </div>
         </div>
       );
@@ -156,16 +199,14 @@ export default function VerifyCredential() {
 
     if (result.status === "TAMPERED") {
       return (
-        <div className="p-5 rounded-xl bg-rose-500/15 border border-rose-500/40 flex items-center gap-4">
-          <ShieldAlert className="w-8 h-8 text-rose-400 shrink-0" />
+        <div className="status-banner status-error">
+          <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-white text-red-600 shadow-sm ring-1 ring-red-100">
+            <ShieldAlert className="w-8 h-8" />
+          </span>
           <div>
-            <h3 className="text-lg font-bold text-rose-300">
-              TAMPERED DOCUMENT DETECTED
-            </h3>
-            <p className="text-xs text-rose-200/80">
-              The uploaded file&apos;s SHA-256 hash does NOT match the anchored blockchain
-              record.
-            </p>
+            <p className="text-xs font-bold uppercase tracking-[0.16em] text-red-700">Verification result</p>
+            <h3 className="mt-1 text-2xl font-extrabold tracking-tight">Document tampering detected</h3>
+            <p className="mt-1 text-sm text-red-800">The uploaded file fingerprint does not match the anchored record.</p>
           </div>
         </div>
       );
@@ -173,11 +214,14 @@ export default function VerifyCredential() {
 
     if (result.status === "REVOKED") {
       return (
-        <div className="p-5 rounded-xl bg-rose-500/15 border border-rose-500/40 flex items-center gap-4">
-          <XCircle className="w-8 h-8 text-rose-400 shrink-0" />
+        <div className="status-banner status-revoked">
+          <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-white text-red-600 shadow-sm ring-1 ring-red-100">
+            <XCircle className="w-8 h-8" />
+          </span>
           <div>
-            <h3 className="text-lg font-bold text-rose-300">CREDENTIAL REVOKED</h3>
-            <p className="text-xs text-rose-200/80">
+            <p className="text-xs font-bold uppercase tracking-[0.16em] text-red-700">Verification result</p>
+            <h3 className="mt-1 text-2xl font-extrabold tracking-tight">Credential revoked</h3>
+            <p className="mt-1 text-sm text-red-800">
               Reason: {result.credential?.revokedReason || "Revoked by issuing authority"}
             </p>
           </div>
@@ -185,12 +229,30 @@ export default function VerifyCredential() {
       );
     }
 
+    if (result.status === "NOT_FOUND") {
+      return (
+        <div className="status-banner status-not-found">
+          <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-white text-slate-600 shadow-sm ring-1 ring-slate-200">
+            <Search className="w-8 h-8" />
+          </span>
+          <div>
+            <p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-600">Verification result</p>
+            <h3 className="mt-1 text-2xl font-extrabold tracking-tight">Credential not found</h3>
+            <p className="mt-1 text-sm text-slate-600">{result.message || "No credential matches this ID."}</p>
+          </div>
+        </div>
+      );
+    }
+
     return (
-      <div className="p-5 rounded-xl bg-amber-500/15 border border-amber-500/40 flex items-center gap-4">
-        <AlertTriangle className="w-8 h-8 text-amber-400 shrink-0" />
+      <div className="status-banner status-pending">
+        <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-white text-amber-600 shadow-sm ring-1 ring-amber-100">
+          <AlertTriangle className="w-8 h-8" />
+        </span>
         <div>
-          <h3 className="text-lg font-bold text-amber-300">{result.status}</h3>
-          <p className="text-xs text-amber-200/80">
+          <p className="text-xs font-bold uppercase tracking-[0.16em] text-amber-700">Verification result</p>
+          <h3 className="mt-1 text-2xl font-extrabold tracking-tight">{result.status || "Pending"}</h3>
+          <p className="mt-1 text-sm text-amber-800/80">
             {result.message || "Credential could not be validated."}
           </p>
         </div>
@@ -201,53 +263,58 @@ export default function VerifyCredential() {
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
       <div className="text-center space-y-2">
-        <h1 className="text-3xl font-bold text-white">Public Credential Verification</h1>
+        <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-teal-50 text-teal-700 ring-1 ring-teal-100">
+          <ShieldCheck className="h-6 w-6" />
+        </span>
+        <h1 className="page-heading">Public credential verification</h1>
         <p className="text-sm text-slate-400">
-          Verify authenticity by Credential ID or upload a PDF to detect tampering via
-          server-side SHA-256 comparison
+          Verify authenticity by Credential ID or upload the original or QR-stamped document.
         </p>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <form onSubmit={handleIdSubmit} className="card-surface p-6 space-y-4">
+        <form onSubmit={handleIdSubmit} className="card-surface p-6 sm:p-7 space-y-4">
           <h2 className="text-base font-bold text-white flex items-center gap-2">
             <Search className="w-4 h-4 text-teal-400" /> Verify by Credential ID
           </h2>
           <input
             type="text"
+            required
             className="input-field font-mono"
             placeholder="e.g. CRED-2026-1001"
             value={credentialId}
             onChange={(e) => setCredentialId(e.target.value)}
           />
           <button type="submit" disabled={loading} className="btn-primary w-full">
-            {loading ? "Checking..." : "Verify ID"}
+            {loading && <Loader2 className="h-4 w-4 animate-spin" />}
+            {loading ? "Checking..." : "Verify credential ID"}
           </button>
         </form>
 
-        <form onSubmit={handleFileVerify} className="card-surface p-6 space-y-4">
+        <form onSubmit={handleFileVerify} className="card-surface p-6 sm:p-7 space-y-4">
           <h2 className="text-base font-bold text-white flex items-center gap-2">
-            <UploadCloud className="w-4 h-4 text-teal-400" /> Verify Uploaded PDF File
+            <UploadCloud className="w-4 h-4 text-teal-400" /> Verify by uploading document
           </h2>
           <input
             type="file"
-            accept="application/pdf,.pdf"
+            accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,application/pdf,image/png,image/jpeg,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             onChange={(e) => setFile(e.target.files?.[0] || null)}
             className="block w-full text-xs text-slate-300 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-navy-700 file:text-teal-400 hover:file:bg-navy-600"
           />
           <button type="submit" disabled={loading} className="btn-secondary w-full">
-            {loading ? "Hashing & Verifying..." : "Compute SHA-256 & Verify PDF"}
+            {loading && <Loader2 className="h-4 w-4 animate-spin" />}
+            {loading ? "Hashing & verifying..." : "Verify document hash"}
           </button>
         </form>
       </div>
 
       {error && (
-        <div className="p-4 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 text-sm">
+        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
           {error}
         </div>
       )}
       {metadataWarning && (
-        <div className="p-4 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-sm">
+        <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
           {metadataWarning}
         </div>
       )}
@@ -257,17 +324,17 @@ export default function VerifyCredential() {
           {renderStatusBanner()}
 
           {result.computedHash && (
-            <div className="bg-navy-900/80 border border-navy-700 rounded-lg p-4 space-y-2 text-xs">
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2 text-xs">
               <div>
                 <span className="text-slate-400">Uploaded File SHA-256: </span>
-                <span className="font-mono text-white break-all">
+                <span className="font-mono text-navy-950 break-all">
                   {result.computedHash}
                 </span>
               </div>
               {result.expectedHash && (
                 <div>
                   <span className="text-slate-400">Stored Blockchain Hash: </span>
-                  <span className="font-mono text-teal-400 break-all">
+                  <span className="font-mono text-teal-700 break-all">
                     {result.expectedHash}
                   </span>
                 </div>
@@ -276,53 +343,81 @@ export default function VerifyCredential() {
           )}
 
           {result.credential && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm bg-navy-900/60 p-5 rounded-xl border border-navy-700">
+            <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm bg-slate-50 p-5 rounded-xl border border-slate-200">
               <div>
-                <p className="text-xs text-slate-400">Credential ID</p>
-                <p className="font-mono text-teal-400">{result.credential.credentialId}</p>
+                <dt className="text-xs text-slate-500">Credential ID</dt>
+                <dd className="mt-1 font-mono font-semibold text-teal-700">{result.credential.credentialId}</dd>
               </div>
               <div>
-                <p className="text-xs text-slate-400">Student ID</p>
-                <p className="text-white font-semibold">{result.credential.studentId}</p>
+                <dt className="text-xs text-slate-500">Student ID</dt>
+                <dd className="mt-1 font-semibold text-navy-950">{result.credential.studentId}</dd>
               </div>
               <div>
-                <p className="text-xs text-slate-400">Credential Type</p>
-                <p className="text-white">{result.credential.credentialType}</p>
+                <dt className="text-xs text-slate-500">Credential Type</dt>
+                <dd className="mt-1 text-navy-950">{result.credential.credentialType}</dd>
               </div>
               <div>
-                <p className="text-xs text-slate-400">Issue Date</p>
-                <p className="text-white">
+                <dt className="text-xs text-slate-500">Issue Date</dt>
+                <dd className="mt-1 text-navy-950">
                   {new Date(result.credential.issueDate).toLocaleString()}
-                </p>
+                </dd>
               </div>
               <div className="sm:col-span-2">
-                <p className="text-xs text-slate-400">Issuer Wallet</p>
-                <p className="font-mono text-xs text-slate-200 break-all">
-                  {result.credential.issuerWallet}
-                </p>
+                <dt className="text-xs text-slate-500">Issuer Wallet</dt>
+                <dd className="mt-1 break-all font-mono text-xs text-slate-700">
+                  {result.credential.issuerWallet || "Unavailable"}
+                </dd>
               </div>
               <div className="sm:col-span-2">
-                <p className="text-xs text-slate-400">IPFS CID</p>
-                <p className="font-mono text-xs text-teal-400 break-all">
-                  {result.credential.ipfsCID}
-                </p>
+                <dt className="text-xs text-slate-500">Original document</dt>
+                <dd className="mt-1 break-all font-mono text-xs text-teal-700">
+                  {result.credential.fileUrl ? (
+                    <a href={result.credential.fileUrl} target="_blank" rel="noreferrer" className="hover:underline">
+                      Open stored document
+                    </a>
+                  ) : result.credential.ipfsCID ? (
+                    <a
+                      href={`https://gateway.pinata.cloud/ipfs/${result.credential.ipfsCID}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="hover:underline"
+                    >
+                      {result.credential.ipfsCID}
+                    </a>
+                  ) : "Unavailable"}
+                </dd>
               </div>
               {result.credential.transactionHash && (
                 <div className="sm:col-span-2">
-                  <p className="text-xs text-slate-400">Blockchain Transaction</p>
-                  <a
-                    href={getEtherscanTxUrl(result.credential.transactionHash)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 font-mono text-xs text-teal-400 hover:underline break-all"
-                  >
-                    {result.credential.transactionHash}
-                    <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                  </a>
+                  <dt className="text-xs text-slate-500">Blockchain Transaction</dt>
+                  <dd className="mt-1">
+                    <a
+                      href={getEtherscanTxUrl(result.credential.transactionHash)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 break-all font-mono text-xs text-teal-700 hover:underline"
+                    >
+                      {result.credential.transactionHash}
+                      <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                    </a>
+                  </dd>
                 </div>
               )}
-            </div>
+            </dl>
           )}
+        </div>
+      )}
+      {!loading && !result && !error && (
+        <div className="card-surface p-6">
+          <div className="empty-state border-0 bg-transparent py-8">
+            <div className="flex h-11 w-11 items-center justify-center rounded-full bg-teal-50 text-teal-700">
+              <Search className="h-5 w-5" />
+            </div>
+            <p className="text-sm font-semibold text-navy-950">Ready to verify</p>
+            <p className="text-sm text-slate-500">
+              Enter a credential ID or choose a PDF to check its authenticity.
+            </p>
+          </div>
         </div>
       )}
     </div>

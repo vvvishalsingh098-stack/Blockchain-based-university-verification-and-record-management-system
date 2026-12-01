@@ -115,7 +115,7 @@ router.post(
 router.patch(
   "/:id/approve",
   protect,
-  authorize("department", "admin"),
+  authorize("department"),
   [param("id").isMongoId().withMessage("Invalid record id")],
   validateRequest,
   async (req, res, next) => {

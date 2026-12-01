@@ -10,14 +10,13 @@ export function fileToBase64(file) {
 }
 
 /**
- * Uploads a PDF to Pinata through the backend so API credentials stay server-side.
+ * Stores the original file through the backend, which chooses Pinata or local storage.
  */
-export async function uploadToIpfs(file, documentHash) {
-  if (!file || file.type !== "application/pdf") {
-    throw new Error("Please upload a PDF document.");
+export async function uploadCredentialFile(file) {
+  if (!file || file.size === 0) {
+    throw new Error("Choose a non-empty document.");
   }
-  const result = await uploadFile("/ipfs/upload", file);
-  return { cid: result.cid, mode: "pinata", documentHash };
+  return uploadFile("/files/upload", file);
 }
 
 export function isUserRejection(err) {

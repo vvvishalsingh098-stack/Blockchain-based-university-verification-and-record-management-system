@@ -1,11 +1,22 @@
 import { useEffect, useState } from "react";
-import { Plus, Trash2, FilePlus2 } from "lucide-react";
+import {
+  Plus,
+  Trash2,
+  FilePlus2,
+  FileText,
+  Clock3,
+  CircleCheck,
+  Loader2,
+} from "lucide-react";
 import { ethers } from "ethers";
 import { apiRequest } from "../utils/api";
 import { getAcademicRecordRegistryContract } from "../utils/contract";
 import { useWallet } from "../context/WalletContext";
 import { isUserRejection } from "../utils/crypto";
 import TransactionStatus from "../components/TransactionStatus";
+import EmptyState from "../components/EmptyState";
+import StatCard from "../components/StatCard";
+import { useToast } from "../components/Toast";
 
 const EMPTY_COURSE = {
   courseCode: "",
@@ -23,16 +34,27 @@ export default function FacultyDashboard() {
   const [submitOnChain, setSubmitOnChain] = useState(false);
 
   const [records, setRecords] = useState([]);
+  const [recordsLoading, setRecordsLoading] = useState(true);
+  const [recordsError, setRecordsError] = useState("");
   const [txStatus, setTxStatus] = useState({ status: "idle", message: "", txHash: "" });
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState("");
 
   const { getSigner } = useWallet();
+  const showToast = useToast();
 
-  const loadRecords = () => {
-    apiRequest("/records")
-      .then((data) => setRecords(data.records || []))
-      .catch(() => {});
+  const loadRecords = async () => {
+    setRecordsLoading(true);
+    setRecordsError("");
+    try {
+      const data = await apiRequest("/records");
+      setRecords(data.records || []);
+    } catch (err) {
+      setRecordsError(err.message || "Unable to load academic records.");
+      showToast(err.message || "Unable to load academic records.", "error");
+    } finally {
+      setRecordsLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -140,6 +162,7 @@ export default function FacultyDashboard() {
       });
 
       setFeedback("Academic record created in Draft status for Department approval.");
+      showToast("Academic record submitted for department approval.");
       loadRecords();
     } catch (err) {
       if (isUserRejection(err)) {
@@ -148,12 +171,14 @@ export default function FacultyDashboard() {
           message: "You cancelled the MetaMask signature request.",
           txHash: "",
         });
+        showToast("MetaMask signature was rejected.", "error");
       } else {
         setTxStatus({
           status: "error",
           message: err.message || "Failed to submit record.",
           txHash: "",
         });
+        showToast(err.message || "Failed to submit record.", "error");
       }
     } finally {
       setSubmitting(false);
@@ -167,12 +192,28 @@ export default function FacultyDashboard() {
           <FilePlus2 className="w-6 h-6 text-teal-400" />
         </div>
         <div>
-          <h1 className="text-2xl font-bold text-white">Faculty Marks &amp; Record Portal</h1>
+          <h1 className="page-heading">Faculty marks &amp; records</h1>
           <p className="text-sm text-slate-400">
             Submit student course grades, compute CGPA, and initiate department review
           </p>
         </div>
       </div>
+
+      <section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <StatCard label="Records submitted" value={records.length} icon={FileText} tone="blue" />
+        <StatCard
+          label="Awaiting review"
+          value={records.filter((record) => record.status === "draft").length}
+          icon={Clock3}
+          tone="amber"
+        />
+        <StatCard
+          label="Finalized"
+          value={records.filter((record) => record.status === "finalized").length}
+          icon={CircleCheck}
+          tone="green"
+        />
+      </section>
 
       <TransactionStatus {...txStatus} />
 
@@ -181,8 +222,17 @@ export default function FacultyDashboard() {
           {feedback}
         </div>
       )}
+      {recordsError && (
+        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+          {recordsError}
+        </div>
+      )}
 
-      <form onSubmit={handleSubmit} className="card-surface p-6 space-y-6">
+      <form onSubmit={handleSubmit} className="card-surface p-6 sm:p-8 space-y-6">
+        <div>
+          <h2 className="text-lg font-bold text-white">Create an academic record</h2>
+          <p className="mt-1 text-sm text-slate-500">Enter student details and coursework to calculate the semester CGPA.</p>
+        </div>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
             <label className="block text-xs font-medium text-slate-300 mb-1">
@@ -237,7 +287,7 @@ export default function FacultyDashboard() {
           {courses.map((course, idx) => (
             <div
               key={idx}
-              className="grid grid-cols-2 md:grid-cols-6 gap-2 bg-navy-900/60 p-3 rounded-lg border border-navy-700"
+              className="grid grid-cols-2 md:grid-cols-6 gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200"
             >
               <input
                 type="text"
@@ -317,21 +367,29 @@ export default function FacultyDashboard() {
           </div>
 
           <button type="submit" disabled={submitting} className="btn-primary">
-            {submitting ? "Submitting..." : "Submit Academic Record"}
+            {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+            {submitting ? "Submitting..." : "Submit academic record"}
           </button>
         </div>
       </form>
 
       <div className="card-surface p-6 space-y-4">
-        <h2 className="text-lg font-bold text-white">Submitted Academic Records</h2>
+        <div>
+          <h2 className="text-lg font-bold text-white">Submitted academic records</h2>
+          <p className="mt-1 text-sm text-slate-500">Track records through the approval process.</p>
+        </div>
         <div className="space-y-2">
-          {records.length === 0 ? (
-            <p className="text-sm text-slate-400">No records submitted yet.</p>
+          {recordsLoading ? (
+            <div className="flex items-center justify-center gap-2 py-6 text-sm text-slate-500">
+              <Loader2 className="h-4 w-4 animate-spin text-teal-700" /> Loading records...
+            </div>
+          ) : records.length === 0 ? (
+            <EmptyState title="No records submitted" description="Records you submit will be listed here." icon={FileText} />
           ) : (
             records.map((rec) => (
               <div
                 key={rec._id}
-                className="flex flex-wrap items-center justify-between gap-3 bg-navy-900/70 p-4 rounded-lg border border-navy-700"
+                className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200"
               >
                 <div>
                   <p className="text-sm font-semibold text-white">
@@ -341,7 +399,13 @@ export default function FacultyDashboard() {
                     Courses: {rec.courses.length} &bull; CGPA: {rec.cgpa}
                   </p>
                 </div>
-                <span className="px-2.5 py-1 rounded-full text-xs font-semibold uppercase bg-navy-700 text-teal-400">
+                <span className={`px-2.5 py-1 rounded-full text-xs font-semibold uppercase border ${
+                  rec.status === "finalized"
+                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                    : rec.status === "approved"
+                    ? "bg-blue-50 text-blue-700 border-blue-200"
+                    : "bg-amber-50 text-amber-700 border-amber-200"
+                }`}>
                   {rec.status}
                 </span>
               </div>

@@ -85,6 +85,17 @@ async function verifyCredentialOnChain(credentialId) {
     const provider = getProvider();
     const contract = new ethers.Contract(address, abi, provider);
     const res = await contract.verifyCredential(credentialId);
+    let transactionHash = "";
+    try {
+      const entries = await contract.queryFilter(
+        contract.filters.CredentialIssued(credentialId),
+        0,
+        "latest"
+      );
+      transactionHash = entries[entries.length - 1]?.transactionHash || "";
+    } catch (eventError) {
+      console.warn("Unable to load credential issuance event:", eventError.message);
+    }
 
     return {
       available: true,
@@ -98,6 +109,7 @@ async function verifyCredentialOnChain(credentialId) {
       issuer: res.issuer,
       isValid: res.isValid,
       isExpired: res.isExpired,
+      transactionHash,
     };
   } catch (err) {
     const message = err?.shortMessage || err?.message || "";
@@ -120,11 +132,20 @@ async function verifyHashOnChain(credentialId, documentHash) {
   try {
     const provider = getProvider();
     const contract = new ethers.Contract(address, abi, provider);
-    const [hashMatches, isCurrentlyValid] = await contract.verifyDocumentHash(
+    const [hashMatches, isCurrentlyValid] = await contract[
+      "verifyDocumentHash(string,bytes32)"
+    ](
       credentialId,
       documentHash
     );
-    return { available: true, hashMatches, isCurrentlyValid };
+    const record = await contract.verifyCredential(credentialId);
+    return {
+      available: true,
+      hashMatches,
+      isCurrentlyValid,
+      isExpired: record.isExpired,
+      isRevoked: !record.isValid && !record.isExpired,
+    };
   } catch (err) {
     return { available: false, reason: err?.shortMessage || err?.message };
   }

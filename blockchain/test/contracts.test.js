@@ -119,12 +119,16 @@ describe("University Academic Records & Credential Verification System", functio
       ).to.be.revertedWithCustomError(academicRecordRegistry, "UnauthorizedRole");
     });
 
-    it("should allow a university admin to approve a record", async function () {
+    it("should restrict approval to department reviewers", async function () {
       await academicRecordRegistry
         .connect(faculty)
         .createRecord("STU-2026-001", "Transcript", "QmTestCid", sampleHash1);
 
-      await expect(academicRecordRegistry.connect(deployer).approveRecord(1))
+      await expect(
+        academicRecordRegistry.connect(deployer).approveRecord(1)
+      ).to.be.revertedWithCustomError(academicRecordRegistry, "UnauthorizedRole");
+
+      await expect(academicRecordRegistry.connect(department).approveRecord(1))
         .to.emit(academicRecordRegistry, "RecordApproved");
       expect((await academicRecordRegistry.getRecord(1)).status).to.equal(1);
     });
@@ -239,13 +243,31 @@ describe("University Academic Records & Credential Verification System", functio
         .connect(deployer)
         .issueCredential("CRED-HASH", "STU-2026-001", "Transcript", "QmCid1", sampleHash1, 0);
 
-      const [matchTrue, validTrue] = await credentialRegistry.verifyDocumentHash("CRED-HASH", sampleHash1);
+      const [matchTrue, validTrue] = await credentialRegistry["verifyDocumentHash(string,bytes32)"](
+        "CRED-HASH",
+        sampleHash1
+      );
       expect(matchTrue).to.equal(true);
       expect(validTrue).to.equal(true);
 
-      const [matchFalse, validStill] = await credentialRegistry.verifyDocumentHash("CRED-HASH", tamperedHash);
+      const [matchFalse, validStill] = await credentialRegistry["verifyDocumentHash(string,bytes32)"](
+        "CRED-HASH",
+        tamperedHash
+      );
       expect(matchFalse).to.equal(false);
       expect(validStill).to.equal(true);
+
+      const [knownHash, knownCredentialId] = await credentialRegistry[
+        "verifyDocumentHash(bytes32)"
+      ](sampleHash1);
+      expect(knownHash).to.equal(true);
+      expect(knownCredentialId).to.equal("CRED-HASH");
+
+      const [unknownHash, unknownCredentialId] = await credentialRegistry[
+        "verifyDocumentHash(bytes32)"
+      ](tamperedHash);
+      expect(unknownHash).to.equal(false);
+      expect(unknownCredentialId).to.equal("");
     });
 
     it("should emit CredentialVerified when recording verification on-chain", async function () {
@@ -270,7 +292,9 @@ describe("University Academic Records & Credential Verification System", functio
       expect(result.isValid).to.equal(false);
       expect(await credentialRegistry.revocationReasons("CRED-REV")).to.equal("Disciplinary action");
 
-      const [hashMatches, isCurrentlyValid] = await credentialRegistry.verifyDocumentHash(
+      const [hashMatches, isCurrentlyValid] = await credentialRegistry[
+        "verifyDocumentHash(string,bytes32)"
+      ](
         "CRED-REV",
         sampleHash1
       );
@@ -313,7 +337,9 @@ describe("University Academic Records & Credential Verification System", functio
       expect(check.isValid).to.equal(false);
       expect(check.isExpired).to.equal(true);
 
-      const [hashMatches, isCurrentlyValid] = await credentialRegistry.verifyDocumentHash(
+      const [hashMatches, isCurrentlyValid] = await credentialRegistry[
+        "verifyDocumentHash(string,bytes32)"
+      ](
         "CRED-EXP",
         sampleHash2
       );

@@ -21,13 +21,25 @@ const credentialSchema = new mongoose.Schema(
     },
     ipfsCID: {
       type: String,
-      required: true,
+      default: "",
+      trim: true,
+    },
+    fileUrl: {
+      type: String,
+      default: "",
+      trim: true,
       trim: true,
     },
     documentHash: {
       type: String,
       required: true,
       unique: true,
+      lowercase: true,
+      trim: true,
+    },
+    stampedDocumentHash: {
+      type: String,
+      default: "",
       lowercase: true,
       trim: true,
     },

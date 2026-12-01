@@ -4,3 +4,4 @@ artifacts/
 cache/
 dist/
 coverage/
+backend/uploads/

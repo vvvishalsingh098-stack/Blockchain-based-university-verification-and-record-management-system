@@ -1,11 +1,16 @@
 import { useEffect, useState } from "react";
-import { GraduationCap, BookOpen, Award } from "lucide-react";
+import { GraduationCap, BookOpen, Award, FileText, Clock3 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { apiRequest } from "../utils/api";
 import CredentialCard from "../components/CredentialCard";
+import EmptyState from "../components/EmptyState";
+import LoadingSpinner from "../components/LoadingSpinner";
+import StatCard from "../components/StatCard";
+import { useToast } from "../components/Toast";
 
 export default function StudentDashboard() {
   const { user } = useAuth();
+  const showToast = useToast();
   const [records, setRecords] = useState([]);
   const [credentials, setCredentials] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -25,53 +30,57 @@ export default function StudentDashboard() {
         setRecords(recData.records || []);
         setCredentials(credData.credentials || []);
       })
-      .catch((err) => setError(err.message))
+      .catch((err) => {
+        setError(err.message);
+        showToast(err.message || "Unable to load your academic profile.", "error");
+      })
       .finally(() => setLoading(false));
   }, [user]);
 
   const statusBadge = (status) => {
     if (status === "finalized")
-      return "bg-emerald-500/15 text-emerald-300 border-emerald-500/30";
+      return "bg-emerald-50 text-emerald-700 border-emerald-200";
     if (status === "approved")
-      return "bg-sky-500/15 text-sky-300 border-sky-500/30";
-    return "bg-amber-500/15 text-amber-300 border-amber-500/30";
+      return "bg-blue-50 text-blue-700 border-blue-200";
+    return "bg-amber-50 text-amber-700 border-amber-200";
   };
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-      <div className="card-surface p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
         <div className="flex items-center gap-3">
           <div className="p-3 rounded-xl bg-teal-500/15 border border-teal-500/30">
             <GraduationCap className="w-6 h-6 text-teal-400" />
           </div>
           <div>
-            <h1 className="text-2xl font-bold text-white">Student Academic Portal</h1>
+            <h1 className="page-heading">Student academic portal</h1>
             <p className="text-sm text-slate-400">
               {user?.name} &bull; Student ID:{" "}
               <span className="font-mono text-teal-400">{user?.studentId || "N/A"}</span>
             </p>
           </div>
         </div>
-        <div className="flex gap-4 text-center">
-          <div className="bg-navy-900 px-4 py-2 rounded-lg border border-navy-700">
-            <p className="text-xs text-slate-400">Records</p>
-            <p className="text-xl font-bold text-white">{records.length}</p>
-          </div>
-          <div className="bg-navy-900 px-4 py-2 rounded-lg border border-navy-700">
-            <p className="text-xs text-slate-400">Credentials</p>
-            <p className="text-xl font-bold text-teal-400">{credentials.length}</p>
-          </div>
-        </div>
       </div>
 
+      <section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <StatCard label="Academic records" value={records.length} icon={FileText} tone="blue" />
+        <StatCard label="Credentials issued" value={credentials.length} icon={Award} tone="teal" />
+        <StatCard
+          label="In review"
+          value={records.filter((record) => record.status === "draft" || record.status === "approved").length}
+          icon={Clock3}
+          tone="amber"
+        />
+      </section>
+
       {error && (
-        <div className="p-4 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 text-sm">
+        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
           {error}
         </div>
       )}
 
       {loading ? (
-        <div className="text-center py-12 text-slate-400">Loading your academic profile...</div>
+        <LoadingSpinner label="Loading your academic profile..." />
       ) : (
         <>
           <section className="space-y-4">
@@ -81,9 +90,7 @@ export default function StudentDashboard() {
             </div>
 
             {credentials.length === 0 ? (
-              <div className="card-surface p-8 text-center text-slate-400 text-sm">
-                No blockchain credentials issued yet for {user?.studentId}.
-              </div>
+              <EmptyState title="No credentials yet" description={`No blockchain credentials have been issued for ${user?.studentId || "this account"}.`} icon={Award} />
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
                 {credentials.map((cred) => (
@@ -100,9 +107,7 @@ export default function StudentDashboard() {
             </div>
 
             {records.length === 0 ? (
-              <div className="card-surface p-8 text-center text-slate-400 text-sm">
-                No semester records found yet.
-              </div>
+              <EmptyState title="No academic records yet" description="Semester records will appear here after they are submitted by faculty." icon={BookOpen} />
             ) : (
               <div className="space-y-4">
                 {records.map((rec) => (
@@ -132,7 +137,7 @@ export default function StudentDashboard() {
 
                     <div className="overflow-x-auto">
                       <table className="w-full text-left text-xs">
-                        <thead className="text-slate-400 border-b border-navy-700">
+                        <thead className="text-slate-500 border-b border-slate-200">
                           <tr>
                             <th className="py-2 pr-4">Code</th>
                             <th className="py-2 pr-4">Course</th>
@@ -141,7 +146,7 @@ export default function StudentDashboard() {
                             <th className="py-2">Points</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-navy-700/60">
+                        <tbody className="divide-y divide-slate-200">
                           {rec.courses.map((c, idx) => (
                             <tr key={idx}>
                               <td className="py-2 pr-4 font-mono text-teal-400">
