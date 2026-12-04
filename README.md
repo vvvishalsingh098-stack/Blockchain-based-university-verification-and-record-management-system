@@ -170,12 +170,33 @@ npx hardhat test          # Should show 20 passing tests
 npx hardhat node
 ```
 
-**Deploy contracts (Terminal 2):**
+Keep this terminal open while using the app. A node restart resets its local chain and removes all deployed contracts.
+
+**Deploy contracts and grant the configured admin roles (Terminal 2):**
 ```bash
-npx hardhat run scripts/deploy.js --network localhost
+npm run deploy:local
 ```
 
-This will print the deployed contract addresses and save them to `blockchain/deployments.json`.
+The deployment script grants `UNIVERSITY_ADMIN_ROLE`, `FACULTY_ROLE`, and `DEPARTMENT_ROLE` to `ADMIN_WALLET` from `blockchain/.env` (or to the deployer if unset), funds that wallet with up to 10 ETH from the local Hardhat deployer for gas, writes the new contract addresses to the frontend and backend `.env` address entries, and saves them to `blockchain/deployments.json`. It preserves all other `.env` values. Test ETH funding happens only on local Hardhat networks.
+
+After every Hardhat node restart, run `npm run deploy:local` again, then restart Vite so it reloads the updated addresses:
+
+```powershell
+# Terminal 1: keep the node running
+Set-Location blockchain
+npx hardhat node
+
+# Terminal 2: deploy (from blockchain)
+npm run deploy:local
+
+# Terminal 3: start the backend (from backend)
+node server.js
+
+# Terminal 4: start the frontend (from frontend)
+npm run dev
+```
+
+To re-grant roles to the configured wallet without redeploying, run `npm run grant-roles` from `blockchain`.
 
 ### 3. Backend Setup
 
@@ -245,7 +266,16 @@ npm install
 Copy-Item .env.example .env
 ```
 
-Copy the `CredentialRegistry` and `AcademicRecordRegistry` addresses printed by deployment into `VITE_CREDENTIAL_CONTRACT_ADDRESS` and `VITE_RECORD_CONTRACT_ADDRESS` in `frontend/.env`.
+For local Hardhat use, start `npx hardhat node` in the blockchain folder, then run `npx hardhat run scripts/deploy.js --network localhost` in another blockchain terminal. The deployment script writes all three addresses to `blockchain/deployments.json`, synchronizes the frontend and backend `.env` files, and configures the frontend for chain ID 31337. Restart Vite and the backend after deployment so they load the updated values.
+
+To grant local registry roles to the default MetaMask wallet, keep the Hardhat node running and run:
+
+```powershell
+Set-Location blockchain
+npx hardhat run scripts/grantRoles.js --network localhost
+```
+
+Or pass a wallet address through the npm wrapper: `npm run grant-roles -- 0x...`. Set `ADMIN_WALLET` in `blockchain/.env` to grant university-admin, faculty, and department roles to a wallet automatically on future deployments; it defaults to the deployer when unset.
 
 **Start dev server (Terminal 3):**
 ```bash
@@ -258,6 +288,47 @@ npm run build
 ```
 
 Open **http://localhost:5173** in your browser.
+
+---
+
+## Sepolia MetaMask Credential Issuance
+
+The local Hardhat addresses are not Sepolia addresses. Deploy the registry contracts to Sepolia before issuing credentials there. `CredentialRegistry` depends on `UniversityRegistry`; the deployer is granted `UNIVERSITY_ADMIN_ROLE` on the newly deployed registry.
+
+1. Fund a dedicated deployment wallet with Sepolia ETH. From the repository root, copy `blockchain/.env.example` to `blockchain/.env` only if it does not exist, and set `SEPOLIA_RPC_URL` and `PRIVATE_KEY` there:
+
+   ```powershell
+   if (-not (Test-Path blockchain\.env)) {
+     Copy-Item blockchain\.env.example blockchain\.env
+   }
+   ```
+
+   Keep the private key only in the ignored blockchain `.env`; never use a frontend `VITE_` variable for a private key or provider secret.
+2. From the repository root, deploy all three contracts:
+
+   ```powershell
+   Set-Location blockchain
+   npx hardhat compile
+   npx hardhat run scripts/deploy.js --network sepolia
+   ```
+
+   The addresses, chain ID, and deployment transaction hashes are written to `blockchain/deployments/sepolia.json`. The `CredentialRegistry` deployment constructor is passed that deployment's `UniversityRegistry` address. If a Sepolia deployment record already exists, the script verifies its chain, deployed bytecode, registry links, and admin role, then reuses it without redeploying.
+3. After a successful deployment or verification, the script automatically writes the correct chain ID and frontend contract/RPC settings to `frontend/.env`, and the `RPC_URL`, `UNIVERSITY_CONTRACT_ADDRESS`, `RECORD_CONTRACT_ADDRESS`, and `CREDENTIAL_CONTRACT_ADDRESS` settings to `backend/.env`, preserving other entries. Restart Vite and the backend after deployment.
+5. Connect MetaMask on the issue page. The app requests the Sepolia network, checks that the configured registry and its linked university registry have deployed code, and checks that the connected wallet has `UNIVERSITY_ADMIN_ROLE`. The transaction still requires explicit confirmation in MetaMask.
+
+Run the app in separate terminals:
+
+```powershell
+# Terminal 1: API
+Set-Location backend
+node server.js
+
+# Terminal 2: frontend
+Set-Location frontend
+npm run dev
+```
+
+Open `http://localhost:5173/issue-credential`, connect the same University Admin wallet used to deploy (or a wallet granted the role), and issue a credential. The transaction hash links to Sepolia Etherscan. A Sepolia deployment and its addresses are required before the transaction can be submitted.
 
 ---
 
@@ -328,6 +399,8 @@ Open **http://localhost:5173** in your browser.
 | GET | `/api/blockchain/contracts` | None | Get contract addresses + ABIs |
 | GET | `/api/blockchain/tx/:hash` | None | Get transaction details |
 | GET | `/api/audit-logs` | None | Read audit trail |
+
+`POST /api/credentials/issue` accepts a string `credentialId` (matching the Solidity `string` key), `0x`-prefixed 32-byte `documentHash` and `transactionHash`, a 20-byte `issuerWallet`, a non-negative integer `blockNumber`, and an absolute HTTP(S) or `ipfs://` `fileUrl`. `issueDate` may be an ISO-8601 string or Unix-seconds number and is stored as a MongoDB Date; `expiryDate` is ISO-8601 or `null`. Invalid fields return a 400 response naming the field and expected format.
 
 ---
 
